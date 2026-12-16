@@ -3,6 +3,7 @@ const config = require('../config');
 const { detectSite, parsePrice, cleanName } = require('../shared/util');
 
 let browserPromise = null;
+let browserUsers = 0; // 目前正在用 browser 的呼叫數
 
 // 共用單一 browser instance（懶啟動）
 async function getBrowser() {
@@ -17,14 +18,27 @@ async function getBrowser() {
 }
 
 async function closeBrowser() {
-  if (browserPromise) {
-    try {
-      const b = await browserPromise;
-      await b.close();
-    } catch (_) {
-      /* ignore */
-    }
-    browserPromise = null;
+  // 先清掉參照再關：關閉途中若有新的取價進來，會另開一個 browser，而不是拿到正在關的這個
+  const p = browserPromise;
+  browserPromise = null;
+  if (!p) return;
+  try {
+    const b = await p;
+    await b.close();
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+// 在 fn 執行期間保留 browser，最後一個使用者結束時關掉，兩輪取價之間不留著 Chrome。
+// 每小時那一輪把整輪包起來，期間 /add 或前端的立即取價會共用同一個 browser，不會被提早關掉。
+async function withBrowser(fn) {
+  browserUsers++;
+  try {
+    return await fn();
+  } finally {
+    browserUsers--;
+    if (browserUsers === 0) await closeBrowser();
   }
 }
 
@@ -135,8 +149,12 @@ async function extractBySelectors(page, selectors, isPrice) {
   return null;
 }
 
-// 抓取單一商品的 { name, price, site }；失敗丟出錯誤
-async function fetchProduct(url) {
+// 抓取單一商品的 { name, price, site }；失敗丟出錯誤。沒有其他人在用時，抓完就關掉 browser
+function fetchProduct(url) {
+  return withBrowser(() => scrapeProduct(url));
+}
+
+async function scrapeProduct(url) {
   const site = detectSite(url);
   const { timeoutMs, retries, userAgent } = config.scrape;
 
@@ -189,4 +207,4 @@ async function fetchProduct(url) {
   throw new Error(`取價失敗（${site}）：${lastErr ? lastErr.message : 'unknown'}`);
 }
 
-module.exports = { fetchProduct, closeBrowser };
+module.exports = { fetchProduct, withBrowser, closeBrowser };

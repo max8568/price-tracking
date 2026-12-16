@@ -78,9 +78,12 @@ async function trackAll() {
   try {
     const products = store.list();
     console.log(`[tracker] trackAll 開始，共 ${products.length} 個商品（${new Date().toLocaleString('zh-TW', { hour12: false })}）`);
-    for (const product of products) {
-      await trackOne(product);
-    }
+    // 整輪共用一個 browser，全部商品抓完才關
+    await scraper.withBrowser(async () => {
+      for (const product of products) {
+        await trackOne(product);
+      }
+    });
     console.log('[tracker] trackAll 完成');
   } finally {
     running = false;
